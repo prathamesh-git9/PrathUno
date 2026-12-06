@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PrathUno</title>
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect x='18' y='6' width='64' height='88' rx='12' fill='%23e5484d' stroke='white' stroke-width='6'/><text x='50' y='66' font-size='44' text-anchor='middle' fill='white' font-family='Arial' font-weight='bold'>P</text></svg>">
+<link rel="stylesheet" href="style.css">
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+</head>
+<body>
+
+<!-- ============ HOME ============ -->
+<section id="home" class="screen active">
+  <div class="home-wrap">
+    <header class="brand">
+      <div class="logo-fan">
+        <div class="card c-red small"><span class="mid">P</span></div>
+        <div class="card c-yellow small"><span class="mid">R</span></div>
+        <div class="card c-green small"><span class="mid">U</span></div>
+        <div class="card c-blue small"><span class="mid">1</span></div>
+      </div>
+      <h1>Prath<span>Uno</span></h1>
+      <p class="tag">A simple card game. No ads. Play the computer or your friends.</p>
+    </header>
+
+    <div class="name-row">
+      <label for="nameInput">Your name</label>
+      <input id="nameInput" maxlength="16" placeholder="Enter your name" autocomplete="off">
+    </div>
+
+    <div class="home-grid">
+      <div class="panel">
+        <h2>Play on this laptop</h2>
+        <p class="muted">Against the computer, or pass-and-play with people next to you.</p>
+
+        <label>Computer level</label>
+        <div class="seg" id="levelSeg">
+          <button data-v="easy">Easy</button>
+          <button data-v="medium" class="on">Medium</button>
+          <button data-v="hard">Hard</button>
+        </div>
+
+        <label>Other players</label>
+        <div id="oppList"></div>
+        <button class="btn ghost" id="addOppBtn">+ Add player</button>
+
+        <button class="btn primary big" id="playLocalBtn">Start Game</button>
+      </div>
+
+      <div class="panel">
+        <h2>Play online with friends</h2>
+        <p class="muted">Create a room and send the code. Everyone plays from their own laptop.</p>
+        <button class="btn primary big" id="createRoomBtn">Create Room</button>
+        <div class="or"><span>or join a room</span></div>
+        <div class="join-row">
+          <input id="codeInput" maxlength="5" placeholder="CODE" autocomplete="off">
+          <button class="btn primary" id="joinBtn">Join</button>
+        </div>
+        <p class="err" id="homeErr"></p>
+      </div>
+    </div>
+
+    <details class="rules">
+      <summary>How to play</summary>
+      <ul>
+        <li>Match the top card by <b>color</b> or <b>number/symbol</b>. Wild cards can be played on anything.</li>
+        <li>No playable card? Click the deck to draw one. If it can be played, you may play it or keep it.</li>
+        <li><b>Skip</b> skips the next player, <b>Reverse</b> flips direction, <b>+2</b> / <b>Wild +4</b> make the next player draw and lose their turn.</li>
+        <li>When you are about to have one card left, press <b>PrathUno!</b>. If someone catches you first, you draw 2.</li>
+        <li>First player to empty their hand wins. Nothing ever plays for you: every move is your click.</li>
+      </ul>
+    </details>
+  </div>
+</section>
+
+<!-- ============ LOBBY ============ -->
+<section id="lobby" class="screen">
+  <div class="lobby-wrap panel">
+    <div class="lobby-head">
+      <div>
+        <div class="muted">Room code</div>
+        <div class="room-code" id="roomCode">-----</div>
+      </div>
+      <div class="lobby-share">
+        <button class="btn" id="copyCodeBtn">Copy code</button>
+        <button class="btn" id="copyLinkBtn">Copy invite link</button>
+      </div>
+    </div>
+    <h2>Players <span class="muted" id="lobbyCount"></span></h2>
+    <div id="lobbyPlayers" class="lobby-players"></div>
+    <div id="hostControls">
+      <div class="bot-add">
+        <span>Add computer player:</span>
+        <div class="seg" id="lobbyLevelSeg">
+          <button data-v="easy">Easy</button>
+          <button data-v="medium" class="on">Medium</button>
+          <button data-v="hard">Hard</button>
+        </div>
+        <button class="btn" id="addBotBtn">+ Add</button>
+      </div>
+      <button class="btn primary big" id="startBtn">Start Game</button>
+    </div>
+    <p class="muted center-txt" id="waitMsg">Waiting for the host to start…</p>
+    <button class="btn ghost" id="lobbyLeaveBtn">Leave room</button>
+  </div>
+</section>
+
+<!-- ============ GAME ============ -->
+<section id="game" class="screen">
+  <main class="table">
+    <div class="opponents" id="opponents"></div>
+
+    <div class="center">
+      <div class="pile">
+        <div id="deck" class="card back big"><span class="mid">Prath<br>Uno</span></div>
+        <div class="pile-label" id="deckLabel">Draw</div>
+      </div>
+      <div class="pile">
+        <div id="discard"></div>
+        <div class="pile-label" id="colorLabel"></div>
+      </div>
+      <div class="dir" id="dirInd">↻</div>
+    </div>
+    <div class="last-action" id="lastAction"></div>
+
+    <div class="me-area">
+      <div class="status" id="status"></div>
+      <div class="hand" id="hand"></div>
+    </div>
+  </main>
+
+  <aside class="side">
+    <div class="side-top">
+      <div class="brand-sm">Prath<span>Uno</span></div>
+      <button class="btn ghost sm" id="menuBtn">Menu</button>
+    </div>
+    <div class="me-card" id="meCard"></div>
+    <div class="actions">
+      <button class="btn" id="drawBtn">Draw card</button>
+      <button class="btn" id="passBtn">Keep &amp; pass</button>
+      <button class="btn uno" id="unoBtn">PrathUno!</button>
+    </div>
+    <div class="log-title">Game log</div>
+    <div class="log" id="log"></div>
+  </aside>
+</section>
+
+<!-- ============ MODALS ============ -->
+<div id="colorModal" class="modal hidden">
+  <div class="modal-box">
+    <h2>Choose a color</h2>
+    <div class="colors">
+      <button class="c-red" data-c="red">Red</button>
+      <button class="c-yellow" data-c="yellow">Yellow</button>
+      <button class="c-green" data-c="green">Green</button>
+      <button class="c-blue" data-c="blue">Blue</button>
+    </div>
+    <button class="btn ghost" id="colorCancel">Cancel</button>
+  </div>
+</div>
+
+<div id="overModal" class="modal hidden">
+  <div class="modal-box">
+    <div class="trophy">🏆</div>
+    <h2 id="winnerText"></h2>
+    <table class="score" id="scoreTable"></table>
+    <div class="over-actions">
+      <button class="btn primary big" id="againBtn">Play again</button>
+      <p class="muted" id="againWait">Waiting for the host to start the next game…</p>
+      <button class="btn ghost" id="overMenuBtn">Back to menu</button>
+    </div>
+  </div>
+</div>
+
+<div id="coverModal" class="modal hidden solid">
+  <div class="modal-box">
+    <h2 id="coverText"></h2>
+    <p class="muted">Other players, look away!</p>
+    <button class="btn primary big" id="coverBtn">Show my cards</button>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script src="game.js"></script>
+</body>
+</html>
