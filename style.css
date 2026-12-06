@@ -276,3 +276,4 @@ input:focus { border-color: var(--accent); }
 .rules-panel .rules-opts { grid-template-columns: 1fr; gap: 10px; }
 #toast { opacity: 0; transform: translateX(-50%) translateY(-200%); transition: transform .25s, opacity .25s; }
 #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+.ver { font-size: .75rem; padding: 1px 6px; border-radius: 6px; background: var(--panel2); color: var(--muted); margin-left: 6px; }

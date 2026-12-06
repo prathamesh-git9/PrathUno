@@ -13,12 +13,15 @@ const BOT_NAMES = ['Aria', 'Leo', 'Maya', 'Kabir', 'Zoe', 'Ishan', 'Nora', 'Viha
 const MAX_PLAYERS = 6;
 const DRAW_AMT = { draw2: 2, wild4: 4, wild6: 6, wild10: 10 };
 const DEFAULT_RULES = { stack: false, big: false, hand: 7 };
-// Public websocket relays (secure, port-based wss). Tried in order.
+// Public secure-websocket relays. The host listens on all of them; a joining friend tries all at once.
+// shiftr.io runs on the normal web port 443, which gets through networks that block the other ports.
 const BROKERS = [
-  'wss://test.mosquitto.org:8081/mqtt',
-  'wss://broker.hivemq.com:8884/mqtt',
-  'wss://broker.emqx.io:8084/mqtt',
+  { url: 'wss://public.cloud.shiftr.io:443', opts: { username: 'public', password: 'public' } },
+  { url: 'wss://test.mosquitto.org:8081/mqtt', opts: {} },
+  { url: 'wss://broker.hivemq.com:8884/mqtt', opts: {} },
 ];
+const PING_MS = 5000;     // a friend tells the host "still here" this often
+const DEAD_MS = 16000;    // ...and is marked as disconnected after this much silence
 const RESYNC_MS = 3000;   // host re-sends the table this often, so a lost message never freezes a screen
 const topicBase = (code) => `prathuno/v2/${code}`;
 
@@ -432,15 +435,20 @@ const App = {
   routes: new Map(), // host: friend id -> relay connection they use
   seq: 0,            // host: version of the table; client: newest version seen
   resyncTimer: null,
+  pingTimer: null,
+  lastSeen: new Map(), // host: friend id -> last time we heard from them
 };
 
 const parse = (b) => { try { return JSON.parse(b.toString()); } catch (e) { return null; } };
 
-function connectBroker(url, will) {
+function connectBroker(broker, will) {
   return new Promise((resolve, reject) => {
-    const c = mqtt.connect(url, {
-      clientId: 'pu_' + rid(), clean: true, connectTimeout: 6000, reconnectPeriod: 0, keepalive: 20, timerVariant: 'native',
-      will: { ...will, payload: JSON.stringify(will.payload), qos: 1, retain: false },
+    const c = mqtt.connect(broker.url, {
+      ...broker.opts,
+      clientId: 'pu_' + rid(), clean: true, connectTimeout: 6000, reconnectPeriod: 0, keepalive: 45,
+      // worker timers keep the connection alive even when the tab is in the background
+      timerVariant: typeof Worker !== 'undefined' ? 'auto' : 'native',
+      ...(will ? { will: { ...will, payload: JSON.stringify(will.payload), qos: 1, retain: false } } : {}),
     });
     const t = setTimeout(() => { c.end(true); reject(new Error('timeout')); }, 7000);
     c.once('connect', () => { clearTimeout(t); c.options.reconnectPeriod = 2000; resolve(c); });
@@ -491,14 +499,17 @@ function genCode() {
 
 function leave() {
   try {
-    if (App.mode === 'host') for (const c of App.hostClients) { publish(`${App.base}/all`, { type: 'hostgone' }, c); closeRelay(c); }
+    if (App.mode === 'host') for (const c of App.hostClients) { publish(`${App.base}/all`, { type: 'hostgone', final: true }, c); closeRelay(c); }
     if (App.mode === 'client' && App.client) { publish(`${App.base}/host`, { type: 'bye', from: App.cid }); closeRelay(App.client); }
   } catch (e) { /* ignore */ }
   App.hostClients = [];
   App.routes = new Map();
   App.mode = null;
   clearInterval(App.resyncTimer);
+  clearInterval(App.pingTimer);
   App.resyncTimer = null;
+  App.pingTimer = null;
+  App.lastSeen = new Map();
   App.seq = 0;
   if (App.game) App.game.clearTimers();
   App.game = null;
@@ -526,14 +537,15 @@ async function createRoom() {
   setHomeErr('Creating room…');
   const code = genCode(); const base = topicBase(code);
   // Listen on every relay at once, so friends can reach the room through whichever one works for them.
-  const results = await Promise.allSettled(BROKERS.map((url) =>
-    connectBroker(url, { topic: `${base}/all`, payload: { type: 'hostgone' } })));
+  const results = await Promise.allSettled(BROKERS.map((b) =>
+    connectBroker(b, { topic: `${base}/all`, payload: { type: 'hostgone' } })));
   const clients = results.filter((r) => r.status === 'fulfilled').map((r) => r.value);
   setBusy(false);
   if (!clients.length) { setHomeErr('Could not reach the game server. Check your internet and try again.'); return; }
   App.mode = 'host'; App.hostClients = clients; App.routes = new Map();
   App.code = code; App.base = base; App.myId = 'host'; App.seq = 0;
-  App.resyncTimer = setInterval(broadcast, RESYNC_MS);
+  App.lastSeen = new Map();
+  App.resyncTimer = setInterval(() => { checkAlive(); broadcast(); }, RESYNC_MS);
   App.game = new Game(onGameChange, loadRules());
   App.game.addPlayer({ id: 'host', name });
   for (const client of clients) {
@@ -545,16 +557,39 @@ async function createRoom() {
   App.game.emit();
 }
 
+// A friend counts as gone after this long without any message (they send one every 5s).
+function checkAlive() {
+  const g = App.game; if (!g || App.mode !== 'host') return;
+  const now = Date.now(); let changed = false;
+  for (const p of [...g.players]) {
+    if (p.isBot || p.id === 'host' || p.away) continue;
+    if (now - (App.lastSeen.get(p.id) || now) < DEAD_MS) continue;
+    playerGone(p); changed = true;
+  }
+  if (changed) g.emit();
+}
+function playerGone(p) {
+  const g = App.game;
+  if (g.phase === 'lobby') { g.removePlayer(p.id); toast(`${p.name} left`); }
+  else if (!p.away) { p.away = true; g.addLog(`${p.name} disconnected. Waiting for them to come back.`); }
+}
+
 function hostMessage(m, via) {
   const g = App.game;
   if (!g || !m || typeof m.from !== 'string') return;
+  if (m.type === 'bye') {
+    const p = g.players.find((x) => x.id === m.from);
+    if (p && via === App.routes.get(m.from)) { playerGone(p); g.emit(); }
+    return;
+  }
   App.routes.set(m.from, via);
+  App.lastSeen.set(m.from, Date.now());
   if (m.type === 'hello') {
     const name = cleanName(m.name) || 'Player';
     let p = g.players.find((x) => x.id === m.from);
     if (p) {
-      if (p.away) { p.away = false; g.addLog(`${p.name} is back.`); }
-      g.emit();
+      if (p.away) { p.away = false; g.addLog(`${p.name} is back.`); g.emit(); }
+      else sendToClient(p.id, { type: 'state', seq: App.seq, view: g.viewFor(p.id) });
       return;
     }
     if (g.phase === 'lobby') {
@@ -573,13 +608,6 @@ function hostMessage(m, via) {
       return;
     }
     sendToClient(m.from, { type: 'error', msg: 'That game has already started. Ask the host to finish it, then join.' });
-    return;
-  }
-  if (m.type === 'bye') {
-    const p = g.players.find((x) => x.id === m.from); if (!p) return;
-    if (g.phase === 'lobby') { g.removePlayer(p.id); toast(`${p.name} left`); }
-    else if (!p.away) { p.away = true; g.addLog(`${p.name} disconnected. Waiting for them to come back.`); }
-    g.emit();
     return;
   }
   if (m.type === 'action') g.handle(m.from, m.action);
@@ -602,45 +630,63 @@ async function joinRoom() {
   const code = $('#codeInput').value.trim().toUpperCase();
   if (code.length !== 5) { setHomeErr('Enter the 5-letter room code.'); return; }
   setBusy(true);
+  setHomeErr('Connecting…');
   const base = topicBase(code);
   const cid = 'c' + rid();
   const hello = { type: 'hello', from: cid, name };
-  let reached = false;
-  for (let i = 0; i < BROKERS.length; i++) {
-    setHomeErr(`Connecting… (server ${i + 1} of ${BROKERS.length})`);
-    let client;
-    try { client = await connectBroker(BROKERS[i], { topic: `${base}/host`, payload: { type: 'bye', from: cid } }); } catch (e) { continue; }
-    reached = true;
-    const first = waitFirstMessage(client, 5000);
+  let reached = 0;
+  // Try every relay at the same time and use the first one the host answers on.
+  const attempts = BROKERS.map(async (b) => {
+    const client = await connectBroker(b, null);
+    reached++;
+    const first = waitFirstMessage(client, 8000);
     client.subscribe([`${base}/c/${cid}`, `${base}/all`], { qos: 1 }, () => {
       client.publish(`${base}/host`, JSON.stringify(hello), { qos: 1 });
     });
     const m = await first;
-    if (!m) { client.end(true); continue; }
-    setBusy(false);
-    if (m.type === 'error') { client.end(true); setHomeErr(m.msg); return; }
-    App.mode = 'client'; App.client = client; App.base = base; App.cid = cid; App.code = code; App.seq = m.seq || 0;
-    client.on('message', (t, b) => { if (App.client === client) clientMessage(parse(b)); });
-    client.on('connect', () => { if (App.client === client) { toast('Reconnected'); client.publish(`${base}/host`, JSON.stringify(hello), { qos: 1 }); } });
-    client.on('offline', () => { if (App.client === client) toast('Connection lost. Reconnecting…'); });
-    setHomeErr('');
-    render(m.view);
+    if (!m) { closeRelay(client); throw new Error('no room'); }
+    return { client, m };
+  });
+  let win = null;
+  try { win = await Promise.any(attempts); } catch (e) { win = null; }
+  // close the relays we are not using (gracefully, so the host doesn't see a "left" message)
+  attempts.forEach((p) => p.then((r) => { if (!win || r.client !== win.client) closeRelay(r.client); }).catch(() => {}));
+  setBusy(false);
+  if (!win) {
+    setHomeErr(reached ? `Room ${code} not found. Check the code, and make sure the host still has the room open.`
+      : 'Could not reach the game servers. Your network may be blocking them: try a different Wi-Fi or a phone hotspot.');
     return;
   }
-  setBusy(false);
-  setHomeErr(reached ? `Room ${code} not found. Check the code, and make sure the host still has the room open.`
-    : 'Could not reach the game server. Check your internet connection.');
+  const { client, m } = win;
+  if (m.type === 'error') { closeRelay(client); setHomeErr(m.msg); return; }
+  App.mode = 'client'; App.client = client; App.base = base; App.cid = cid; App.code = code; App.seq = m.seq || 0;
+  client.on('message', (t, b) => { if (App.client === client) clientMessage(parse(b)); });
+  client.on('connect', () => { if (App.client === client) { toast('Reconnected'); client.publish(`${base}/host`, JSON.stringify(hello), { qos: 1 }); } });
+  client.on('offline', () => { if (App.client === client) toast('Connection lost. Reconnecting…'); });
+  client.publish(`${base}/host`, JSON.stringify(hello), { qos: 1 });   // tell the host which relay we kept
+  App.pingTimer = setInterval(() => { if (client.connected) client.publish(`${base}/host`, JSON.stringify(hello), { qos: 0 }); }, PING_MS);
+  setHomeErr('');
+  render(m.view);
 }
 
 function clientMessage(m) {
   if (!m || App.mode !== 'client') return;
   if (m.type === 'state') {
+    App.lastStateAt = Date.now();
     if ((m.seq || 0) < App.seq) return;               // an older update arrived late: ignore it
     const same = m.seq === App.seq && App.view && App.view.phase === m.view.phase;
     App.seq = m.seq || 0;
     if (!same) render(m.view);                         // periodic re-send of the same table: nothing to redraw
   } else if (m.type === 'error') { leave(); setHomeErr(m.msg); }
-  else if (m.type === 'hostgone') { leave(); setHomeErr('The host closed the room.'); }
+  else if (m.type === 'hostgone' && m.final) { leave(); setHomeErr('The host closed the room.'); }
+  else if (m.type === 'hostgone') {
+    // could be a short network blip on the host's side: wait before giving up
+    const at = Date.now();
+    toast('Lost contact with the host. Waiting for them…');
+    setTimeout(() => {
+      if (App.mode === 'client' && App.lastStateAt < at) { leave(); setHomeErr('The host closed the room or lost connection.'); }
+    }, 45000);
+  }
 }
 
 function startLocal() {
@@ -998,7 +1044,7 @@ function init() {
   });
   window.addEventListener('pagehide', () => {
     if (App.mode === 'client') publish(`${App.base}/host`, { type: 'bye', from: App.cid });
-    if (App.mode === 'host') for (const c of App.hostClients) publish(`${App.base}/all`, { type: 'hostgone' }, c);
+    if (App.mode === 'host') for (const c of App.hostClients) publish(`${App.base}/all`, { type: 'hostgone', final: true }, c);
   });
 
   // invite link: ?room=CODE
