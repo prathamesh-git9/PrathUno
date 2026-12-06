@@ -6,7 +6,7 @@
 <title>PrathUno</title>
 <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect x='18' y='6' width='64' height='88' rx='12' fill='%23e5484d' stroke='white' stroke-width='6'/><text x='50' y='66' font-size='44' text-anchor='middle' fill='white' font-family='Arial' font-weight='bold'>P</text></svg>">
 <link rel="stylesheet" href="style.css">
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="vendor/mqtt.min.js"></script>
 </head>
 <body>
 
@@ -48,25 +48,32 @@
         <button class="btn primary big" id="playLocalBtn">Start Game</button>
       </div>
 
-      <div class="panel">
-        <h2>Play online with friends</h2>
-        <p class="muted">Create a room and send the code. Everyone plays from their own laptop.</p>
-        <button class="btn primary big" id="createRoomBtn">Create Room</button>
-        <div class="or"><span>or join a room</span></div>
-        <div class="join-row">
-          <input id="codeInput" maxlength="5" placeholder="CODE" autocomplete="off">
-          <button class="btn primary" id="joinBtn">Join</button>
+      <div class="right-col">
+        <div class="panel">
+          <h2>Play online with friends</h2>
+          <p class="muted">Create a room and send the code. Everyone plays from their own laptop.</p>
+          <button class="btn primary big" id="createRoomBtn">Create Room</button>
+          <div class="or"><span>or join a room</span></div>
+          <div class="join-row">
+            <input id="codeInput" maxlength="5" placeholder="CODE" autocomplete="off">
+            <button class="btn primary" id="joinBtn">Join</button>
+          </div>
+          <p class="err" id="homeErr"></p>
         </div>
-        <p class="err" id="homeErr"></p>
+        <div class="panel rules-panel">
+          <h2>Game rules <span class="muted small-note">(used for games you start or host)</span></h2>
+          <div id="homeRules"></div>
+        </div>
       </div>
     </div>
+
 
     <details class="rules">
       <summary>How to play</summary>
       <ul>
         <li>Match the top card by <b>color</b> or <b>number/symbol</b>. Wild cards can be played on anything.</li>
-        <li>No playable card? Click the deck to draw one. If it can be played, you may play it or keep it.</li>
-        <li><b>Skip</b> skips the next player, <b>Reverse</b> flips direction, <b>+2</b> / <b>Wild +4</b> make the next player draw and lose their turn.</li>
+        <li>No playable card? Click the deck to draw one. If it can be played you may play it, otherwise click <b>Pass</b>.</li>
+        <li><b>Skip</b> skips the next player, <b>Reverse</b> flips direction. When someone hits you with a <b>+2</b> / <b>+4</b>, you pick up the cards yourself by clicking <b>Take</b> (or stack one back if Stacking is on).</li>
         <li>When you are about to have one card left, press <b>PrathUno!</b>. If someone catches you first, you draw 2.</li>
         <li>First player to empty their hand wins. Nothing ever plays for you: every move is your click.</li>
       </ul>
@@ -87,6 +94,10 @@
         <button class="btn" id="copyLinkBtn">Copy invite link</button>
       </div>
     </div>
+    <div class="invite">
+      <span class="muted">Invite link</span>
+      <input id="inviteLink" readonly>
+    </div>
     <h2>Players <span class="muted" id="lobbyCount"></span></h2>
     <div id="lobbyPlayers" class="lobby-players"></div>
     <div id="hostControls">
@@ -100,6 +111,10 @@
         <button class="btn" id="addBotBtn">+ Add</button>
       </div>
       <button class="btn primary big" id="startBtn">Start Game</button>
+    </div>
+    <div class="lobby-rules">
+      <div class="muted">Rules</div>
+      <div id="lobbyRules"></div>
     </div>
     <p class="muted center-txt" id="waitMsg">Waiting for the host to start…</p>
     <button class="btn ghost" id="lobbyLeaveBtn">Leave room</button>
@@ -120,6 +135,7 @@
         <div id="discard"></div>
         <div class="pile-label" id="colorLabel"></div>
       </div>
+      <div class="penalty hidden" id="penalty"></div>
       <div class="dir" id="dirInd">↻</div>
     </div>
     <div class="last-action" id="lastAction"></div>
@@ -138,7 +154,7 @@
     <div class="me-card" id="meCard"></div>
     <div class="actions">
       <button class="btn" id="drawBtn">Draw card</button>
-      <button class="btn" id="passBtn">Keep &amp; pass</button>
+      <button class="btn" id="passBtn">Pass</button>
       <button class="btn uno" id="unoBtn">PrathUno!</button>
     </div>
     <div class="log-title">Game log</div>

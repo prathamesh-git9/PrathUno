@@ -245,3 +245,34 @@ input:focus { border-color: var(--accent); }
   font-weight: 600; transition: transform .25s; z-index: 100; pointer-events: none;
 }
 #toast.show { transform: translateX(-50%) translateY(0); }
+
+/* ---------- rules / invite / penalty ---------- */
+.small-note { font-size: .85rem; font-weight: 500; }
+.rules-panel { display: flex; flex-direction: column; gap: 10px; padding: 18px 24px; }
+.rules-panel h2 { font-size: 1.15rem; }
+.rules-opts { display: grid; grid-template-columns: 1fr 1fr auto; gap: 14px; align-items: center; }
+.chk { display: flex; gap: 10px; align-items: flex-start; cursor: pointer; line-height: 1.35; font-size: .95rem; color: #c7cede; }
+.chk input { width: 18px; height: 18px; margin-top: 2px; accent-color: var(--accent); flex-shrink: 0; cursor: pointer; }
+.chk b { color: var(--text); }
+.chk.ro { cursor: default; }
+.hand-opt { display: flex; align-items: center; gap: 10px; white-space: nowrap; font-weight: 600; color: #c7cede; }
+.hand-opt .seg { min-width: 150px; }
+.invite { display: flex; align-items: center; gap: 12px; }
+.invite input { flex: 1; font-size: .9rem; cursor: text; user-select: all; }
+.lobby-rules { display: flex; flex-direction: column; gap: 8px; border-top: 1px solid var(--line); padding-top: 14px; }
+.lobby-rules .rules-opts { grid-template-columns: 1fr; }
+.penalty {
+  position: absolute; left: calc(50% + 40px); top: 12%;
+  background: var(--red); color: #fff; font-weight: 900; font-size: 1.6rem;
+  padding: 6px 16px; border-radius: 14px; box-shadow: 0 6px 20px rgba(229,72,77,.5);
+  animation: pulse 1s infinite;
+}
+.penalty.hidden { display: none; }
+.kick-btn { background: transparent; color: #ff8a8e; border: 1px solid #ff8a8e; border-radius: 8px; padding: 4px 10px; font-weight: 700; cursor: pointer; }
+.opp.away { opacity: .6; }
+#home { align-items: flex-start; }
+.home-wrap { margin: auto; }
+.right-col { display: flex; flex-direction: column; gap: 20px; }
+.rules-panel .rules-opts { grid-template-columns: 1fr; gap: 10px; }
+#toast { opacity: 0; transform: translateX(-50%) translateY(-200%); transition: transform .25s, opacity .25s; }
+#toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
